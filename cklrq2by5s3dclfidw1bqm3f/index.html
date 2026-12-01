@@ -130,6 +130,32 @@
   /* 指数を含む根号は、上線が指数の上を覆うよう線の位置を持ち上げる（上の余白ぶんだけ箱を広げて線を描く） */
   .rad-tall .rad-body{padding-top:.24em;background-position:0 .17em;}
   .rad-body{background-image:linear-gradient(currentColor,currentColor);background-size:100% .065em;background-repeat:no-repeat;background-position:0 .145em;margin-left:-.26em;padding:0 .05em 0 .26em;}
+  /* 答え合わせモード */
+  #gradeOverlay{position:fixed; inset:0; z-index:70; background:rgba(253,250,240,.99); display:none; flex-direction:column;}
+  #gradeOverlay.open{display:flex;}
+  .g-head{display:flex; align-items:center; justify-content:space-between; gap:8px; padding:12px 14px; background:var(--teal); color:#fff;}
+  .g-head b{font-size:16px;}
+  .g-prog{display:flex; align-items:center; gap:10px; padding:10px 14px 0; font-size:13.5px; color:#4a4232;}
+  .g-track{flex:1; height:9px; border-radius:99px; background:#e7dfc9; overflow:hidden;}
+  #gBar{height:100%; background:var(--teal); border-radius:99px;}
+  .g-body{flex:1; overflow-y:auto; padding:12px 14px; max-width:720px; width:100%; margin:0 auto; box-sizing:border-box;}
+  #gCard{position:relative; background:#fff; border:1.5px solid #ddd3b8; border-radius:16px; padding:18px 16px; box-shadow:0 3px 10px rgba(90,70,20,.10); touch-action:pan-y; min-height:220px;}
+  .gstamp{position:absolute; top:12px; padding:6px 12px; border-radius:8px; color:#fff; font-weight:800; font-size:16px; opacity:0; pointer-events:none; z-index:3;}
+  .gstamp.ok{right:12px; background:#2e9e5b; transform:rotate(8deg);}
+  .gstamp.ng{left:12px; background:#cf3a2d; transform:rotate(-8deg);}
+  .gmeta{font-size:13px; color:#8a7c5c; margin-bottom:6px;}
+  .gtitle{font-size:19px; font-weight:700; margin-bottom:8px;}
+  .gprob{font-size:16.5px; line-height:1.85;}
+  .gans{margin-top:12px; border-top:1.5px dashed #ddd3b8; padding-top:10px; font-size:16px; line-height:1.8;}
+  .g-btnrow{display:grid; grid-template-columns:1fr auto 1fr; gap:8px; margin-top:12px;}
+  .g-vbtn{padding:14px 8px; border-radius:12px; font-size:16px; font-weight:700; cursor:pointer; border:1.5px solid;}
+  .g-vbtn.ok{background:#e7f5ec; color:#20703f; border-color:#9fd4ae;}
+  .g-vbtn.ng{background:#fdeeec; color:#a02c20; border-color:#eda79d;}
+  .g-vbtn.back{background:#fff; color:#4a4232; border-color:#ddd3b8;}
+  .g-vbtn:disabled{opacity:.38; cursor:default;}
+  .g-rangebtn{display:block; width:100%; text-align:left; padding:15px 14px; margin:9px 0; border-radius:14px; border:1.5px solid #ddd3b8; background:#fff; font-size:16px; font-weight:700; cursor:pointer; color:#33302a;}
+  .g-rangebtn small{display:block; font-weight:400; font-size:13px; color:#8a7c5c; margin-top:3px;}
+  .g-resitem{display:flex; align-items:center; gap:8px; padding:9px 4px; border-bottom:1px solid #eee5cd; font-size:14.5px;}
 </style>
 </head>
 <body>
@@ -152,6 +178,7 @@
     <button id="tabDay" class="on">📖 今日の問題</button>
     <button id="tabCal">🗓 カレンダー</button>
   </div>
+  <div style="text-align:center; margin:2px 0 10px;"><button class="todaybtn" id="gradeModeBtn">🃏 答え合わせモード（カードで自己採点）</button></div>
 
   <!-- 日ビュー -->
   <section id="viewDay">
@@ -215,6 +242,12 @@
       </div>
     </div>
   </section>
+
+<div id="gradeOverlay" aria-hidden="true">
+  <div class="g-head"><b>🃏 答え合わせモード</b><button class="tbtn" id="gradeCloseBtn" style="background:#fff;color:var(--teal);border-color:#fff;font-weight:700">✕ 閉じる</button></div>
+  <div class="g-prog"><span id="gProg"></span><div class="g-track"><div id="gBar" style="width:0%"></div></div><span id="gCounts"></span></div>
+  <div class="g-body" id="gBody"></div>
+</div>
 
 <div id="inkOverlay" aria-hidden="true">
   <div class="ink-head">
@@ -843,6 +876,169 @@ document.querySelectorAll(".markbtn").forEach(b=>{
     save(); refreshMarkBtns(); refreshStats();
   };
 });
+
+/* ===== 答え合わせモード（カードで自己採点）: 手書きスペースとは別の専用画面 ===== */
+let gState = null;
+function gradeListFor(range){
+  const list = [];
+  const push = (day, catKey) => { const p = PACKS[curMonth][catKey][day - 1]; if(p) list.push({ month: curMonth, day: day, cat: catKey, prob: p }); };
+  if(range === "today"){ CATS.forEach(c => push(curDay, c.key)); return list; }
+  for(let d = 1; d <= daysIn(curMonth); d++) CATS.forEach(c => push(d, c.key));
+  if(range === "retry") return list.filter(it => { const r = store[pid(it.month, it.cat, it.day)]; return r && (r.mark === "×" || r.mark === "△"); });
+  return list;
+}
+function openGradeMode(){
+  gState = { stage: "pick" };
+  document.getElementById("gradeOverlay").classList.add("open");
+  document.getElementById("gradeOverlay").setAttribute("aria-hidden", "false");
+  renderGradePick();
+}
+function closeGradeMode(){
+  document.getElementById("gradeOverlay").classList.remove("open");
+  document.getElementById("gradeOverlay").setAttribute("aria-hidden", "true");
+  gState = null;
+  renderDay(); refreshStats();
+}
+function renderGradeHead(){
+  const total = gState && gState.list ? gState.list.length : 0;
+  const done = gState && gState.stage === "card" ? Math.min(gState.idx, total) : (gState && gState.stage === "result" ? total : 0);
+  document.getElementById("gProg").textContent = total ? (done + " / " + total + " 問") : "";
+  document.getElementById("gBar").style.width = total ? (done / total * 100) + "%" : "0%";
+  document.getElementById("gCounts").textContent = gState && gState.counts ? ("◎ " + gState.counts.ok + " ・ × " + gState.counts.ng) : "";
+}
+function renderGradePick(){
+  renderGradeHead();
+  const ym = curMonth.split("-");
+  document.getElementById("gBody").innerHTML =
+    '<p style="font-size:15px; line-height:1.8;">問題カードを1問ずつ見て、答え合わせをします。カードを <b>右へスワイプ＝できた（◎）</b>、<b>左へスワイプ＝できなかった（×）</b>。下のボタンでも記録できます。記録は通常の自己採点と同じ場所に保存されます。</p>' +
+    '<button class="g-rangebtn" onclick="startGrade(this.dataset.r)" data-r="today">今日の3問<small>' + fmtDate(curMonth, curDay) + ' の問題です</small></button>' +
+    '<button class="g-rangebtn" onclick="startGrade(this.dataset.r)" data-r="month">' + ym[0] + '年' + Number(ym[1]) + '月の全問<small>' + (daysIn(curMonth) * 3) + '問を、日付順に1問ずつ</small></button>' +
+    '<button class="g-rangebtn" onclick="startGrade(this.dataset.r)" data-r="retry">×・△ の復習だけ<small>表示中の月で「できなかった・一部正解」の問題だけを集めます</small></button>';
+}
+function startGrade(range){
+  const list = gradeListFor(range);
+  if(!list.length){ alert("その範囲の問題はありません。"); return; }
+  gState = { stage: "card", range: range, list: list, idx: 0, hist: [], counts: { ok: 0, ng: 0 }, revealed: false };
+  renderGradeCard();
+}
+function renderGradeCard(){
+  if(!gState || gState.idx >= gState.list.length){ renderGradeResult(); return; }
+  renderGradeHead();
+  const it = gState.list[gState.idx];
+  const cat = CATS.find(c => c.key === it.cat);
+  const rec = store[pid(it.month, it.cat, it.day)];
+  const cur = rec && rec.mark ? rec.mark : "未挑戦";
+  let h = '<div id="gCard">' +
+    '<div class="gstamp ok" id="gStampOk">できた</div><div class="gstamp ng" id="gStampNg">できなかった</div>' +
+    '<div class="gmeta">' + fmtDate(it.month, it.day) + ' ・ ' + cat.name + ' ・ いまの記録：' + cur + '</div>' +
+    '<div class="gtitle">' + fmtMath(it.prob.title) + '</div>' +
+    '<div class="gprob">' + fmtMath(it.prob.problem) + '</div>';
+  if(gState.revealed){
+    h += '<div class="gans"><b>正解：</b>' + fmtMath(it.prob.answerDisplay || "") + '<br><b>添削ポイント</b><br>' + fmtMath(it.prob.points || "") + '</div>';
+  }
+  h += '</div>';
+  if(!gState.revealed){
+    h += '<button class="g-vbtn back" style="width:100%; margin-top:12px;" onclick="gradeReveal()">答えを見る</button>';
+  }
+  h += '<div class="g-btnrow">' +
+    '<button class="g-vbtn ng" id="gBtnNg" onclick="gradeVerdict(this.dataset.v)" data-v="ng"' + (gState.revealed ? "" : " disabled") + '>← できなかった</button>' +
+    '<button class="g-vbtn back" onclick="gradeBack()"' + (gState.hist.length ? "" : " disabled") + '>↩ 戻る</button>' +
+    '<button class="g-vbtn ok" id="gBtnOk" onclick="gradeVerdict(this.dataset.v)" data-v="ok"' + (gState.revealed ? "" : " disabled") + '>できた →</button></div>' +
+    '<p style="text-align:center; font-size:12.5px; color:#8a7c5c; margin:8px 0;">答えを見てから、スワイプまたはボタンで記録してください</p>';
+  document.getElementById("gBody").innerHTML = h;
+  document.getElementById("gBody").scrollTop = 0;
+}
+function gradeReveal(){ if(gState && gState.stage === "card"){ gState.revealed = true; renderGradeCard(); } }
+function gradeVerdict(v){
+  if(!gState || gState.stage !== "card" || !gState.revealed) return;
+  const it = gState.list[gState.idx];
+  const rec = getRec(it.month, it.cat, it.day);
+  gState.hist.push({ key: pid(it.month, it.cat, it.day), prev: rec.mark, v: v });
+  rec.mark = v === "ok" ? "◎" : "×";
+  save();
+  gState.counts[v]++;
+  gState.idx++;
+  gState.revealed = false;
+  refreshStats();
+  renderGradeCard();
+}
+function gradeBack(){
+  if(!gState || !gState.hist.length) return;
+  const hst = gState.hist.pop();
+  const parts = hst.key.split("|");
+  const rec = getRec(parts[0], parts[1], Number(parts[2]));
+  rec.mark = hst.prev;
+  save();
+  gState.counts[hst.v]--;
+  gState.idx--;
+  gState.revealed = true;
+  refreshStats();
+  renderGradeCard();
+}
+function renderGradeResult(){
+  gState.stage = "result";
+  renderGradeHead();
+  const ngs = gState.list.filter((it, i) => gState.hist[i] && gState.hist[i].v === "ng");
+  let h = '<div style="text-align:center; padding:8px 0;"><div style="font-size:40px;">🎉</div>' +
+    '<h2 style="margin:6px 0;">答え合わせが終わりました</h2>' +
+    '<p>' + gState.list.length + '問中、◎ できた ' + gState.counts.ok + '問 ／ × できなかった ' + gState.counts.ng + '問</p></div>';
+  if(ngs.length){
+    h += '<h3>復習リスト（できなかった問題）</h3>';
+    ngs.forEach(it => {
+      const cat = CATS.find(c => c.key === it.cat);
+      h += '<div class="g-resitem"><span style="flex:1;">' + fmtDate(it.month, it.day) + ' ・ ' + cat.name + '<br>' + fmtMath(it.prob.title) + '</span>' +
+        '<button class="tbtn" data-m="' + it.month + '" data-d="' + it.day + '" data-c="' + it.cat + '" onclick="openFromGrade(this.dataset.m, Number(this.dataset.d), this.dataset.c)">開く</button></div>';
+    });
+  } else {
+    h += '<p style="text-align:center;">できなかった問題はありませんでした。</p>';
+  }
+  h += '<button class="g-vbtn back" style="width:100%; margin-top:14px;" onclick="renderGradePick()">範囲を選び直す</button>';
+  document.getElementById("gBody").innerHTML = h;
+  document.getElementById("gBody").scrollTop = 0;
+}
+function openFromGrade(month, day, cat){
+  closeGradeMode();
+  curMonth = month; curDay = day;
+  openProblem(cat);
+}
+document.getElementById("gradeModeBtn").onclick = openGradeMode;
+document.getElementById("gradeCloseBtn").onclick = closeGradeMode;
+/* ドラッグ：受け手は window 側（カードは毎回作り直されるため） */
+(function(){
+  const TH = 70;
+  let drag = null;
+  document.addEventListener("pointerdown", e => {
+    if(!gState || gState.stage !== "card" || !gState.revealed) return;
+    const card = document.getElementById("gCard");
+    if(!card || !card.contains(e.target)) return;
+    drag = { x0: e.clientX, dx: 0, card: card };
+  }, true);
+  window.addEventListener("pointermove", e => {
+    if(!drag) return;
+    drag.dx = e.clientX - drag.x0;
+    const dx = drag.dx;
+    drag.card.style.transform = "translateX(" + dx + "px) rotate(" + (dx / 26) + "deg)";
+    const o = Math.min(1, Math.abs(dx) / TH);
+    const ok = document.getElementById("gStampOk"), ng = document.getElementById("gStampNg");
+    if(ok) ok.style.opacity = dx > 0 ? String(o) : "0";
+    if(ng) ng.style.opacity = dx < 0 ? String(o) : "0";
+  });
+  function finish(commit){
+    if(!drag) return;
+    const dx = drag.dx, card = drag.card;
+    drag = null;
+    if(commit && dx > TH){ gradeVerdict("ok"); return; }
+    if(commit && dx < -TH){ gradeVerdict("ng"); return; }
+    card.style.transition = "transform .18s ease";
+    card.style.transform = "";
+    const ok = document.getElementById("gStampOk"), ng = document.getElementById("gStampNg");
+    if(ok) ok.style.opacity = "0";
+    if(ng) ng.style.opacity = "0";
+    setTimeout(() => { card.style.transition = ""; }, 200);
+  }
+  window.addEventListener("pointerup", () => finish(true));
+  window.addEventListener("pointercancel", () => finish(false));
+})();
 
 renderDay();
 </script>
